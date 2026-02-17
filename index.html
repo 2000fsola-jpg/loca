@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Schiva i Meteoriti</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b1020;
+      --panel: #151c32;
+      --accent: #7dd3fc;
+      --danger: #fb7185;
+      --ok: #86efac;
+      --text: #e2e8f0;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      background: radial-gradient(circle at top, #1e293b 0%, var(--bg) 55%);
+      color: var(--text);
+      font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      padding: 16px;
+    }
+
+    .game-shell {
+      width: min(95vw, 560px);
+      background: color-mix(in oklab, var(--panel) 92%, white 8%);
+      border: 1px solid #334155;
+      border-radius: 16px;
+      padding: 16px;
+      box-shadow: 0 20px 55px rgba(0, 0, 0, 0.35);
+    }
+
+    .hud {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 10px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+    }
+
+    .hud span strong { color: var(--accent); }
+
+    canvas {
+      width: 100%;
+      background: linear-gradient(180deg, #0f172a 0%, #020617 100%);
+      border: 1px solid #334155;
+      border-radius: 12px;
+      display: block;
+      aspect-ratio: 4 / 3;
+      box-shadow: inset 0 0 0 1px rgba(148, 163, 184, 0.08);
+    }
+
+    .controls {
+      margin-top: 12px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 0.92rem;
+      color: #cbd5e1;
+    }
+
+    button {
+      background: linear-gradient(180deg, #38bdf8, #0ea5e9);
+      border: none;
+      color: #082f49;
+      font-weight: 800;
+      border-radius: 10px;
+      padding: 8px 14px;
+      cursor: pointer;
+    }
+
+    .mobile-buttons {
+      margin-top: 10px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .mobile-buttons button {
+      background: #1e293b;
+      color: #cbd5e1;
+      border: 1px solid #334155;
+      font-weight: 700;
+    }
+
+    .status {
+      margin-top: 8px;
+      min-height: 1.2em;
+      color: var(--ok);
+      font-weight: 600;
+    }
+
+    .status.danger { color: var(--danger); }
+  </style>
+</head>
+<body>
+  <main class="game-shell">
+    <div class="hud">
+      <span>Punteggio: <strong id="score">0</strong></span>
+      <span>Record: <strong id="best">0</strong></span>
+    </div>
+
+    <canvas id="game" width="520" height="390" aria-label="Gioco Schiva i Meteoriti"></canvas>
+
+    <div class="controls">
+      <span>Usa ⬅️ ➡️ oppure i pulsanti qui sotto.</span>
+      <button id="restartBtn" type="button">Ricomincia</button>
+    </div>
+
+    <div class="mobile-buttons">
+      <button id="leftBtn" type="button">⬅️ Sinistra</button>
+      <button id="rightBtn" type="button">Destra ➡️</button>
+    </div>
+
+    <p id="status" class="status">Schiva i meteoriti il più a lungo possibile!</p>
+  </main>
+
+  <script>
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+    const scoreEl = document.getElementById('score');
+    const bestEl = document.getElementById('best');
+    const statusEl = document.getElementById('status');
+
+    const restartBtn = document.getElementById('restartBtn');
+    const leftBtn = document.getElementById('leftBtn');
+    const rightBtn = document.getElementById('rightBtn');
+
+    const state = {
+      running: true,
+      score: 0,
+      best: Number(localStorage.getItem('meteor-best') || 0),
+      keys: { left: false, right: false },
+      player: { x: canvas.width / 2 - 20, y: canvas.height - 52, w: 40, h: 28, speed: 6 },
+      meteors: [],
+      spawnTimer: 0,
+      spawnEvery: 45,
+      tick: 0
+    };
+
+    bestEl.textContent = state.best;
+
+    function spawnMeteor() {
+      const radius = Math.random() * 14 + 10;
+      const speed = 2 + Math.random() * 3 + state.score * 0.015;
+      state.meteors.push({
+        x: Math.random() * (canvas.width - radius * 2) + radius,
+        y: -radius,
+        r: radius,
+        vy: speed
+      });
+    }
+
+    function drawBackgroundStars() {
+      for (let i = 0; i < 32; i++) {
+        const x = (i * 67 + state.tick * 0.25) % canvas.width;
+        const y = (i * 41 + state.tick * 0.5) % canvas.height;
+        ctx.fillStyle = i % 4 === 0 ? '#94a3b8' : '#475569';
+        ctx.fillRect(x, y, 2, 2);
+      }
+    }
+
+    function drawPlayer() {
+      const { x, y, w, h } = state.player;
+      ctx.fillStyle = '#7dd3fc';
+      ctx.beginPath();
+      ctx.moveTo(x + w / 2, y);
+      ctx.lineTo(x + w, y + h);
+      ctx.lineTo(x, y + h);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = '#0ea5e9';
+      ctx.fillRect(x + w / 2 - 4, y + 8, 8, h - 6);
+    }
+
+    function drawMeteors() {
+      state.meteors.forEach((m) => {
+        ctx.beginPath();
+        ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
+        ctx.fillStyle = '#f97316';
+        ctx.fill();
+        ctx.strokeStyle = '#7c2d12';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      });
+    }
+
+    function intersectsMeteor(m) {
+      const p = state.player;
+      const closestX = Math.max(p.x, Math.min(m.x, p.x + p.w));
+      const closestY = Math.max(p.y, Math.min(m.y, p.y + p.h));
+      const dx = m.x - closestX;
+      const dy = m.y - closestY;
+      return dx * dx + dy * dy < m.r * m.r;
+    }
+
+    function endGame() {
+      state.running = false;
+      statusEl.textContent = `💥 Colpito! Punteggio finale: ${state.score}. Premi "Ricomincia".`;
+      statusEl.classList.add('danger');
+      if (state.score > state.best) {
+        state.best = state.score;
+        localStorage.setItem('meteor-best', String(state.best));
+        bestEl.textContent = state.best;
+      }
+    }
+
+    function restart() {
+      state.running = true;
+      state.score = 0;
+      state.meteors = [];
+      state.spawnTimer = 0;
+      state.tick = 0;
+      state.player.x = canvas.width / 2 - state.player.w / 2;
+      scoreEl.textContent = '0';
+      statusEl.textContent = 'Nuova partita! Schiva e fai più punti possibile.';
+      statusEl.classList.remove('danger');
+    }
+
+    function update() {
+      if (!state.running) return;
+
+      state.tick++;
+      if (state.keys.left) state.player.x -= state.player.speed;
+      if (state.keys.right) state.player.x += state.player.speed;
+      state.player.x = Math.max(0, Math.min(canvas.width - state.player.w, state.player.x));
+
+      state.spawnTimer++;
+      const dynamicSpawn = Math.max(18, state.spawnEvery - Math.floor(state.score / 8));
+      if (state.spawnTimer >= dynamicSpawn) {
+        state.spawnTimer = 0;
+        spawnMeteor();
+      }
+
+      state.meteors.forEach((m) => { m.y += m.vy; });
+      state.meteors = state.meteors.filter((m) => m.y - m.r <= canvas.height + 10);
+
+      if (state.meteors.some(intersectsMeteor)) {
+        endGame();
+        return;
+      }
+
+      if (state.tick % 10 === 0) {
+        state.score += 1;
+        scoreEl.textContent = String(state.score);
+      }
+    }
+
+    function render() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      drawBackgroundStars();
+      drawPlayer();
+      drawMeteors();
+
+      if (!state.running) {
+        ctx.fillStyle = 'rgba(2, 6, 23, 0.65)';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = '#f8fafc';
+        ctx.font = '700 30px Inter, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('Game Over', canvas.width / 2, canvas.height / 2 - 10);
+      }
+
+      requestAnimationFrame(loop);
+    }
+
+    function loop() {
+      update();
+      render();
+    }
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowLeft') state.keys.left = true;
+      if (e.key === 'ArrowRight') state.keys.right = true;
+      if (e.key.toLowerCase() === 'r') restart();
+    });
+
+    document.addEventListener('keyup', (e) => {
+      if (e.key === 'ArrowLeft') state.keys.left = false;
+      if (e.key === 'ArrowRight') state.keys.right = false;
+    });
+
+    function setMove(dir, pressed) {
+      state.keys[dir] = pressed;
+    }
+
+    leftBtn.addEventListener('pointerdown', () => setMove('left', true));
+    leftBtn.addEventListener('pointerup', () => setMove('left', false));
+    leftBtn.addEventListener('pointerleave', () => setMove('left', false));
+
+    rightBtn.addEventListener('pointerdown', () => setMove('right', true));
+    rightBtn.addEventListener('pointerup', () => setMove('right', false));
+    rightBtn.addEventListener('pointerleave', () => setMove('right', false));
+
+    restartBtn.addEventListener('click', restart);
+
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
